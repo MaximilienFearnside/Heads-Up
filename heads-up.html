@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Heads Up Game</title>
+<style>
+:root{--bg:#f4f1ea;--fg:#1c1b19;--card:#fff;--muted:#6b675f;--accent:#3b5bdb;--good:#2f9e44;--bad:#e03131;--line:#d9d4c7;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17171a;--fg:#f1efe9;--card:#232328;--muted:#9a978f;--accent:#748ffc;--line:#34343b}}
+:root[data-theme="dark"]{--bg:#17171a;--fg:#f1efe9;--card:#232328;--muted:#9a978f;--accent:#748ffc;--line:#34343b}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;transition:background .15s}
+body.good{background:var(--good)}body.bad{background:var(--bad)}
+.screen{display:none;min-height:100%;padding:16px;max-width:640px;margin:0 auto}
+.screen.on{display:block}
+h1{font-size:26px;margin:8px 0 4px}h2{font-size:18px;margin:20px 0 8px}
+p.sub{color:var(--muted);margin:0 0 12px;font-size:14px;line-height:1.4}
+.deck{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:8px}
+.deck .nm{flex:1;font-weight:600}.deck .ct{color:var(--muted);font-size:13px}
+button,.btn{font:inherit;border:0;border-radius:10px;padding:12px 16px;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}
+button.alt{background:transparent;color:var(--fg);border:1px solid var(--line)}
+button.sm{padding:6px 10px;font-size:13px}
+button.big{width:100%;font-size:18px;padding:16px;margin-top:12px}
+input[type=text],textarea{width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);margin-bottom:8px}
+textarea{min-height:110px}
+label.chk{display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:8px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+#game{padding:0;max-width:none;height:100%;position:relative;text-align:center}
+#game.on{display:flex;flex-direction:column;align-items:center;justify-content:center}
+#timer{position:absolute;top:12px;right:16px;font-size:28px;font-weight:800;font-variant-numeric:tabular-nums}
+#score{position:absolute;top:16px;left:16px;font-size:16px;opacity:.8}
+#word{font-size:clamp(36px,12vw,110px);font-weight:800;padding:0 24px;line-height:1.1;word-break:break-word}
+#hint{position:absolute;bottom:14px;left:0;right:0;font-size:13px;opacity:.7}
+#tap{position:absolute;bottom:44px;left:0;right:0;display:none;gap:12px;justify-content:center}
+#tap button{min-width:130px}
+.res{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}
+.res.ok span:last-child{color:var(--good)}.res.no span:last-child{color:var(--bad)}
+.big-n{font-size:64px;font-weight:800;margin:8px 0}
+#warn{color:var(--bad);font-size:13px;margin-top:8px;display:none}
+</style>
+</head>
+<body>
+
+<div id="home" class="screen on">
+  <h1>Heads Up</h1>
+  <p class="sub">Hold the phone against your forehead, screen facing your friends. Tilt <b>down</b> = correct. Tilt <b>up</b> = pass. 60 seconds per round.</p>
+  <h2>Your decks</h2>
+  <div id="decks"></div>
+  <h2>Create a deck</h2>
+  <input id="dname" type="text" placeholder="Deck name (e.g. Movies)">
+  <textarea id="dtext" placeholder="Paste CSV here: one card per line, or comma-separated on one line"></textarea>
+  <label class="chk"><input id="hdr" type="checkbox"> First row is a header (skip it)</label>
+  <div class="row">
+    <label class="btn alt" style="display:inline-block">Load .csv file<input id="file" type="file" accept=".csv,.txt,text/csv,text/plain" hidden></label>
+    <button id="save">Save deck</button>
+  </div>
+  <p id="msg" class="sub"></p>
+</div>
+
+<div id="ready" class="screen">
+  <h1 id="rname"></h1>
+  <p class="sub">Tap Start, then put the phone on your forehead in landscape. You get 5 seconds to get into position.</p>
+  <button class="big" id="enable">Start</button>
+  <button class="big alt" id="back1">Back</button>
+  <p id="sensor" class="sub">Tilt sensor: checking… (tilt your phone to test)</p>
+  <p id="warn"></p>
+</div>
+
+<div id="game" class="screen">
+  <div id="score">0</div><div id="timer">60</div>
+  <div id="word"></div>
+  <div id="tap"><button id="tp" class="alt">⬆ Pass</button><button id="tc">⬇ Correct</button></div>
+  <div id="hint">Tilt down = correct · Tilt up = pass</div>
+</div>
+
+<div id="over" class="screen">
+  <h1>Time's up!</h1>
+  <div class="big-n" id="final"></div>
+  <div id="list"></div>
+  <button class="big" id="again">Play again</button>
+  <button class="big alt" id="home2">Choose another deck</button>
+</div>
+
+<script>
+const ROUND=60, COUNT_IN=5, TILT=6.5, NEUTRAL=3.5;
+let decks=[], cur=null, queue=[], idx=0, results=[], timeLeft=0, tick=null, playing=false, armed=false, gotSensor=false;
+const $=id=>document.getElementById(id);
+const show=id=>{document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('on',s.id===id))};
+
+function load(){try{decks=JSON.parse(localStorage.getItem('hu_decks')||'null')||[]}catch(e){decks=[]}
+ if(!decks.length)decks=[{name:'Animals (sample)',cards:['Elephant','Penguin','Giraffe','Octopus','Kangaroo','Dolphin','Flamingo','Hedgehog','Panda','Crocodile','Owl','Sloth']}]}
+function persist(){try{localStorage.setItem('hu_decks',JSON.stringify(decks))}catch(e){}}
+
+function parseCSV(text,skipHeader){
+ const rows=[];let row=[],f='',q=false;
+ for(let i=0;i<text.length;i++){const c=text[i];
+  if(q){if(c=='"'){if(text[i+1]=='"'){f+='"';i++}else q=false}else f+=c}
+  else if(c=='"')q=true;
+  else if(c==','){row.push(f);f=''}
+  else if(c=='\n'||c=='\r'){if(c=='\r'&&text[i+1]=='\n')i++;row.push(f);rows.push(row);row=[];f=''}
+  else f+=c}
+ row.push(f);rows.push(row);
+ let r=rows.filter(r=>r.some(x=>x.trim()));
+ if(skipHeader)r=r.slice(1);
+ let cards=r.length===1?r[0]:r.map(x=>x[0]);
+ return [...new Set(cards.map(x=>x.trim()).filter(Boolean))];
+}
+
+function renderDecks(){
+ const el=$('decks');el.innerHTML='';
+ decks.forEach((d,i)=>{
+  const div=document.createElement('div');div.className='deck';
+  div.innerHTML='<div class="nm"></div><div class="ct">'+d.cards.length+' cards</div>';
+  div.querySelector('.nm').textContent=d.name;
+  const p=document.createElement('button');p.textContent='Play';p.className='sm';p.onclick=()=>{cur=d;$('rname').textContent=d.name;$('warn').style.display='none';show('ready')};
+  const x=document.createElement('button');x.textContent='✕';x.className='sm alt';x.onclick=()=>{if(decks.length>1||true){decks.splice(i,1);persist();if(!decks.length)load();renderDecks()}};
+  div.append(p,x);el.append(div)});
+}
+
+$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;
+ const r=new FileReader();r.onload=()=>{$('dtext').value=r.result;if(!$('dname').value)$('dname').value=f.name.replace(/\.[^.]+$/,'')};r.readAsText(f)};
+$('save').onclick=()=>{
+ const cards=parseCSV($('dtext').value,$('hdr').checked),name=$('dname').value.trim();
+ if(!name){$('msg').textContent='Give the deck a name.';return}
+ if(cards.length<2){$('msg').textContent='Need at least 2 cards.';return}
+ decks.push({name,cards});persist();renderDecks();
+ $('dname').value='';$('dtext').value='';$('msg').textContent='Saved "'+name+'" with '+cards.length+' cards.'};
+$('back1').onclick=()=>show('home');
+$('home2').onclick=()=>show('home');
+
+function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+
+async function enableSensors(){
+ try{if(typeof DeviceMotionEvent!=='undefined'&&typeof DeviceMotionEvent.requestPermission==='function'){
+   const r=await DeviceMotionEvent.requestPermission();if(r!=='granted')return false}}catch(e){}
+ return true}
+
+let src='';
+function onZ(z,s){ // +9.8 screen faces ceiling, -9.8 faces floor, ~0 held vertical
+ gotSensor=true;src=s;
+ const st=$('sensor');if(st)st.textContent='Tilt sensor: working ('+s+', '+z.toFixed(1)+')';
+ if(!playing)return;
+ if(Math.abs(z)<NEUTRAL){armed=true;return}
+ if(!armed)return;
+ if(z<=-TILT){armed=false;answer(true)}
+ else if(z>=TILT){armed=false;answer(false)}
+}
+window.addEventListener('devicemotion',e=>{const g=e.accelerationIncludingGravity;if(g&&g.z!=null&&src!=='orientation')onZ(g.z,'motion')});
+window.addEventListener('deviceorientation',e=>{if(e.beta==null||e.gamma==null||src==='motion')return;const r=Math.PI/180;onZ(9.8*Math.cos(e.beta*r)*Math.cos(e.gamma*r),'orientation')});
+
+function flash(cls,txt){document.body.classList.add(cls);$('word').textContent=txt;if(navigator.vibrate)try{navigator.vibrate(cls==='good'?60:[30,40,30])}catch(e){};
+ setTimeout(()=>{document.body.classList.remove(cls);if(timeLeft>0){playing=true;nextCard()}},650);}
+
+function answer(ok){
+ if(!playing)return;
+ playing=false;armed=false;
+ results.push({w:queue[idx],ok});
+ $('score').textContent=results.filter(r=>r.ok).length;
+ idx++;
+ flash(ok?'good':'bad',ok?'Correct!':'Pass');
+}
+function nextCard(){
+ if(idx>=queue.length){queue=queue.concat(shuffle(cur.cards.filter(c=>true)))}
+ $('word').textContent=queue[idx];
+}
+
+$('enable').onclick=async()=>{
+ const ok=await enableSensors();
+ if(!ok){$('warn').textContent='Motion permission denied. You can still play with the tap buttons.';$('warn').style.display='block'}
+ try{if(screen.orientation&&screen.orientation.lock)await screen.orientation.lock('landscape')}catch(e){}
+ try{if(navigator.wakeLock)navigator.wakeLock.request('screen').catch(()=>{})}catch(e){}
+ startRound();
+};
+$('again').onclick=()=>startRound();
+
+function startRound(){
+ queue=shuffle(cur.cards);idx=0;results=[];playing=false;armed=false;
+ $('score').textContent='0';$('timer').textContent=ROUND;
+ show('game');
+ let c=COUNT_IN;$('word').textContent='Get ready… '+c;
+ const ci=setInterval(()=>{c--;
+  if(c>0){$('word').textContent='Get ready… '+c;return}
+  clearInterval(ci);begin()},1000);
+}
+function begin(){
+ timeLeft=ROUND;playing=true;armed=false;nextCard();
+ setTimeout(()=>{$('tap').style.display=gotSensor?'none':'flex'},1200);
+ tick=setInterval(()=>{timeLeft--;$('timer').textContent=timeLeft;
+  if(timeLeft<=0){clearInterval(tick);playing=false;finish()}},1000);
+}
+$('tc').onclick=()=>answer(true);
+$('tp').onclick=()=>answer(false);
+
+function finish(){
+ $('tap').style.display='none';
+ try{if(navigator.vibrate)navigator.vibrate(300)}catch(e){}
+ const n=results.filter(r=>r.ok).length;
+ $('final').textContent=n+' correct';
+ const l=$('list');l.innerHTML='';
+ results.forEach(r=>{const d=document.createElement('div');d.className='res '+(r.ok?'ok':'no');
+  d.innerHTML='<span></span><span>'+(r.ok?'✓':'pass')+'</span>';d.firstChild.textContent=r.w;l.append(d)});
+ try{if(screen.orientation&&screen.orientation.unlock)screen.orientation.unlock()}catch(e){}
+ show('over');
+}
+
+load();renderDecks();
+setTimeout(()=>{if(!gotSensor&&$('sensor'))$('sensor').textContent='No tilt data received. Open this page directly in Chrome (not inside another app). The tap buttons still work.'},2500);
+</script>
+</body>
+</html>
